@@ -1,0 +1,8 @@
+:PROPERTIES:
+:ID:       d0fed92f-83e7-4198-94b5-66d09ae68cc6
+:END:
+#+title: Active directory
+#+OPTIONS: toc:3 :^{}
+
+- [[id:ef70e3fa-2c9f-4d42-8d81-adab4ae69d59][Initial Enum]]
+- [[id:d16f032b-53f7-4573-9724-8705017d15ed][Sniffing Foothold]]

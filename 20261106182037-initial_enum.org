@@ -1,0 +1,88 @@
+:PROPERTIES:
+:ID:       ef70e3fa-2c9f-4d42-8d81-adab4ae69d59
+:END:
+#+title: Initial Enum
+#+OPTIONS: ^:{} toc:3
+
+* TOC :toc_3:
+- [[#enumeration][Enumeration]]
+- [[#ttp][TTP]]
+  - [[#passive][Passive]]
+    - [[#iding-hosts][IDing hosts]]
+  - [[#active][Active]]
+    - [[#fping-active-checks][Fping active checks]]
+    - [[#nmap-scanning][Nmap scanning]]
+  - [[#iding-users][IDing Users]]
+    - [[#kerbrute---internal-ad-username-enumeration][Kerbrute - Internal AD Username Enumeration]]
+  - [[#iding-potential-vuln][IDing Potential Vuln]]
+
+* Enumeration
+- tasks:
+  - enum internal net:
+    + ID hosts
+    + critical srv
+    + potential foothold
+- document for later
+
+* TTP
+** Passive
+*** IDing hosts
+- =Wireshark= & =TCPDump= -> especially for *black box*
+- can only see current broadcast domain on switched network
+**** Wireshark
+- ~sudo -E wireshark~
+
+**** TCPDump
+- ~sudo tcpdump -i <interface>~
+
+**** Responder
+- analyse network traffic
+- built to listen, analyse and poison =LLMNR=, =NBT-NS=, =MDNS= reqs and responses.
+- ~sudo responder -I <interface> -A~ -> analyse mode
+
+** Active
+*** Fping active checks
+- ICMP req and reply for each host in list.
+- works in round robin
+**** Flags
+- ~-a~ -> show alive targets
+- ~-s~ -> print stats at the end of scan
+- ~-g~ -> gen target list from CIDR network
+- ~-q~ -> dont show per target results
+- ~fping -asgq 172.16.5.0/23~ -> scans entire /23 network queitly.
+
+*** Nmap scanning
+- TO DO:
+  * determine what srv running on each host
+  * ID critical hosts -> =Domain Controllers= & =web servers=, ID potential vuln hosts to probe later.
+  * for AD -> after broad sweep, focus on std protocols accompanying AD srv (*DNS, SMB, LDAP, kerberos*)
+- ~nmap -v -A -iL hosts.txt -oN <output>~
+
+** IDing Users
+- need to find way to domain user account or =SYSTEM= lvl access on domain joined host
+- if no user provided:
+  find way to est foothold by cleartext creds or NTLM pass hash of user / SYSTEM shell on domain joined host. shell in context of domain user acc
+
+*** Kerbrute - Internal AD Username Enumeration
+- stealthier option for domain acc enum. takes adv of kerberos pre auth failiures not triggering logs/alerts
+- to use w =jsmith.txt= / =jsmith2.txt=. ([[https://github.com/insidetrust/statistically-likely-usernames][inside trust]])
+- ~kerbrute userenum -d INLANEFREIGHT.LOCAL --dc <ip> <wordlist> -o valid_ad_users~
+
+** IDing Potential Vuln
+- local account (=NT AUTHORITY\ SYSTEM=) -> highest access (runs most win srv)
+- common for 3rd party srv to run in context of this acc by default
+- =SYSTEM= account on domain-joined host will be able to enum AD by impersonating computer acc
+
+***** Ways to get access to SYSTEM on host:
++ remote win exploits (EternalBlue / BlueKeep)
++ Abusing srv running in context of system acc
++ abusing srv account =SeImpersonate= priv (*Juicy Potato*)
++ Local Priv Escalation in win
++ admin access on domain joined host w local acc using PSexec to launch system cmd window.
+
+***** Allowed to do w SYSTEM acc:
++ enum domain (BloodHound / Powerview)
++ Kerberoasting / ASREPRoasting w/in domain
++ run =Inveigh= to gather Net-NTLMv2 hashes / perform SMB relay attacks
++ Perform token impersonation to hijack priv domain user acc
++ carry out ACL attacks

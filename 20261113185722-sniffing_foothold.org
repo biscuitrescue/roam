@@ -1,0 +1,28 @@
+:PROPERTIES:
+:ID:       d16f032b-53f7-4573-9724-8705017d15ed
+:END:
+#+title: Sniffing Foothold
+#+OPTIONS: toc:3 ^:{}
+
+* TOC :toc_3:
+- [[#llmnrnbt-ns-poisoning-linux][LLMNR/NBT-NS Poisoning (Linux)]]
+  - [[#llmnr--nbt-ns][LLMNR & NBT-NS]]
+    - [[#llmnr][LLMNR]]
+    - [[#nbt-ns][NBT-NS]]
+
+* LLMNR/NBT-NS Poisoning (Linux)
+- *Link-Local Multicast Name Resolution* -> =LLMNR=
+- *NetBIOS Name Service* -> =NBT-NS=
+- may provide pass hashes
+
+** LLMNR & NBT-NS
+*** LLMNR
+- Win components -> serve as alt methods of host ID when DNS fails.
+- machine tries to resolve host && DNS res fails -> mmachine tries to ask all other machines on local network for correct host (=LLMNR=)
+- based on DNS format
+- allows host on same local link to perform name res for other hosts
+- =UDP 5355=
+*** NBT-NS
+- =NBT-NS= used if LLMNR fails
+- IDs systems on local network by NetBIOS names
+- =UDP 137=
