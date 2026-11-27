@@ -6,3 +6,4 @@
 
 - [[id:ef70e3fa-2c9f-4d42-8d81-adab4ae69d59][Initial Enum]]
 - [[id:d16f032b-53f7-4573-9724-8705017d15ed][Sniffing Foothold]]
+- [[id:c5e63b09-1721-464e-8c52-b71674718635][Password Spraying]]

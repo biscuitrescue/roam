@@ -6,23 +6,78 @@
 
 * TOC :toc_3:
 - [[#llmnrnbt-ns-poisoning-linux][LLMNR/NBT-NS Poisoning (Linux)]]
-  - [[#llmnr--nbt-ns][LLMNR & NBT-NS]]
+  - [[#primer][Primer]]
     - [[#llmnr][LLMNR]]
     - [[#nbt-ns][NBT-NS]]
+    - [[#how-poisoning][How Poisoning]]
+  - [[#ttp][TTP]]
+    - [[#why][Why]]
+    - [[#tools][Tools]]
+  - [[#responder][Responder]]
+    - [[#config][Config]]
+    - [[#start-w-default-settings][Start w Default Settings]]
+- [[#llmnrnbt-ns-poisoning-windows][LLMNR/NBT-NS Poisoning (Windows)]]
 
 * LLMNR/NBT-NS Poisoning (Linux)
 - *Link-Local Multicast Name Resolution* -> =LLMNR=
 - *NetBIOS Name Service* -> =NBT-NS=
 - may provide pass hashes
 
-** LLMNR & NBT-NS
+** Primer
 *** LLMNR
-- Win components -> serve as alt methods of host ID when DNS fails.
-- machine tries to resolve host && DNS res fails -> mmachine tries to ask all other machines on local network for correct host (=LLMNR=)
-- based on DNS format
-- allows host on same local link to perform name res for other hosts
-- =UDP 5355=
++ Win components -> serve as alt methods of host ID when DNS fails.
++ machine tries to resolve host && DNS res fails -> mmachine tries to ask all other machines on local network for correct host (=LLMNR=)
++ based on DNS format
++ allows host on same local link to perform name res for other hosts
++ =UDP 5355=
 *** NBT-NS
-- =NBT-NS= used if LLMNR fails
-- IDs systems on local network by NetBIOS names
-- =UDP 137=
++ =NBT-NS= used if LLMNR fails
++ IDs systems on local network by NetBIOS names
++ =UDP 137=
+*** How Poisoning
++ when LLMNR/NBT-NS used, any host on network can reply
++ w net access, can spoof authoritative name res source by responding to LLMNR/NBT-NS traffic as if we have answer for requesting host.
+
+** TTP
+*** Why
+- to collect authentication info sent over net (NTLMv1/v2 pass hashes)
+  - crack offline
+*** Tools
+**** Responder
+- LLMNR, NBT-NS, MDNS
+**** Inveigh
+- cross-platform MITM platform (spoofing + poisoning)
+**** Metasploit
+- built in scanners & spoofing modules
+***** Responder && Inveigh
++ LLMNR
++ DNS
++ MDNS
++ NBNS
++ DHCP
++ ICMP
++ HTTP/S
++ SMB
++ LDAP
++ WebDAV
++ Proxy Auth
+***** Responder
++ MSSQL
++ DCE-RPC
++ FTP, POP3, IMAP, SMTP auth
+** Responder
+- logs =/usr/share/responder/logs=
+*** Config
+- =/usr/share/responder/Responder.conf=
+- ~-A~ -> Analyse mode
+- ~-wf~ -> start WPAD rogue proxy server | ~-w~ utilises WPAD proxy server -> captures =all HTTP requests= by any users that launch internet explorer if browser has =auto detect settings= enabled
+- ~-f~ -> fingerprint remote host OS & version
+- ~-v~ -> increased verbosity
+- ~-F~ & ~-P~ used to force NTLM or basic auth and force *proxy* auth
+*** Start w Default Settings
+- ~sudo responder -I <interface>~
+
+* LLMNR/NBT-NS Poisoning (Windows)
+- =Inveigh=
+- ~GET NTLMV2UNIQUE~
+- ~GET NTLMV2USERNAMES~
