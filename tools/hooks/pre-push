@@ -1,0 +1,20 @@
+#!/bin/sh
+# On push: convert changed org notes, then commit and push the Obsidian vault.
+# Problems are reported but never block the org push.
+root=$(git rev-parse --show-toplevel)
+unset $(git rev-parse --local-env-vars)
+vault=${ORGSYNC_VAULT:-$HOME/vault}
+fail() { echo "vault: $*" >&2; exit 0; }
+
+"$root/tools/org2md" </dev/null || echo "vault: some notes were not converted, see above" >&2
+cd "$vault" || fail "$vault not found"
+[ "$(git rev-parse --show-toplevel 2>/dev/null)" = "$(pwd -P)" ] || fail "$vault is not a git repo"
+[ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] && fail "rebase in progress, not pushed"
+git add -A
+git diff --cached --quiet || git commit -qm "notes: $(date '+%Y-%m-%d %H:%M')" || fail "commit failed"
+if ! git pull -q --rebase; then
+    git rebase --abort 2>/dev/null
+    fail "could not pull, not pushed. Run: git -C $vault pull --rebase"
+fi
+git push -q || fail "push failed"
+echo "vault: up to date on remote" >&2
