@@ -2,7 +2,7 @@
 
 Only changed Markdown lines are translated; every other org line stays as it is."""
 import re, difflib
-import org2md as O
+import to_md as O
 
 FENCE = re.compile(r'^(\s*)(`{3,}|~{3,})\s*([^`\s]*).*$')
 ITEM = re.compile(r'^(\s*)([-+*]|\d+[.)])(?:\s+(.*)|)$')

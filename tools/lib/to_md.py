@@ -1,4 +1,4 @@
-"""org-roam to Obsidian Markdown conversion. Used by orgsync.py."""
+"""org-roam to Obsidian Markdown conversion. Used by sync.py."""
 import re,glob,os
 warn=[]
 LANG={'ps':'powershell','mssql':'sql','cmd':'batch','msf6':'msfconsole'}

@@ -1,33 +1,34 @@
 #!/usr/bin/env python3
-"""Two-way sync between org-roam notes (this repo) and an Obsidian vault (its own git repo).
+"""Engine behind tools/org2md and tools/md2org.
 
-  orgsync.py            pull vault, merge its edits into org, regenerate Markdown, push vault
-  orgsync.py --init     take the current org notes as the starting point
+org2md  converts notes whose org file changed since the last run.
+md2org  converts notes whose Markdown changed since the last run.
+Both compare with the copy saved by the last run in <org repo>/.git/orgsync/{org,md}.
+A note changed on both sides is merged; if the same lines changed, it is left alone
+unless --force is given, which lets the side being converted win. No git commits are made.
 
-Settings (environment): ORGSYNC_ORG, ORGSYNC_VAULT.
-State from the last sync lives in <org repo>/.git/orgsync/{org,md}."""
-import collections, datetime, difflib, fcntl, glob, os, re, shutil, subprocess, sys, tempfile, uuid
+Settings (environment): ORGSYNC_ORG, ORGSYNC_VAULT."""
+import argparse, collections, datetime, difflib, fcntl, glob, os, re, shutil, subprocess, sys, tempfile, uuid
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 sys.dont_write_bytecode = True
-import org2md as O, md2org as M
+import to_md as O, to_org as M
 
-ORG = os.path.realpath(os.environ.get('ORGSYNC_ORG') or os.path.join(os.path.dirname(os.path.realpath(__file__)), '..'))
+ORG = os.path.realpath(os.environ.get('ORGSYNC_ORG') or os.path.join(os.path.dirname(os.path.realpath(__file__)), '..', '..'))
 VAULT = os.path.realpath(os.environ.get('ORGSYNC_VAULT') or os.path.expanduser('~/vault'))
 STATE = ORG + '/.git/orgsync'
+TRASH = ORG + '/.git/orgsync-trash'
+MODE, FORCE, DRY = None, False, False
 MAX_DELETE = 5
-ENV = {k: v for k, v in os.environ.items() if not k.startswith('GIT_') or k.startswith('GIT_SSH')}
-ENV.update(ORGSYNC_RUNNING='1', GIT_TERMINAL_PROMPT='0')
 problems = []
 
 
-def say(*a): print('orgsync:', *a)
+def say(*a): print(*a)
 
 
-def git(repo, *a, ok=False):
-    r = subprocess.run(['git', '-C', repo, *a], env=ENV, capture_output=True, text=True)
-    if r.returncode and not ok:
-        raise SystemExit(f'orgsync: git {" ".join(a)} failed in {repo}:\n{r.stderr or r.stdout}')
-    return r
+def trash(p):
+    """Move a deleted note aside instead of erasing it."""
+    os.makedirs(TRASH, exist_ok=True)
+    shutil.move(p, f'{TRASH}/{datetime.datetime.now():%Y%m%d%H%M%S}-{os.path.basename(p)}')
 
 
 def read(p):
@@ -123,8 +124,6 @@ def forward(skip):
             continue
         old = where.get(d.id)
         extra = extras(split(read(old))[0]) if old else []
-        if old and os.path.basename(old)[:-3] != d.name:      # drop alias generated for the old title
-            extra = [x for x in extra]
         text = '\n'.join(O.front(d, extra)) + '\n' + '\n'.join(O.body(d)[0]) + '\n'
         new = os.path.join(os.path.dirname(old) if old else VAULT, d.name + '.md')
         if old and old != new:
@@ -142,10 +141,6 @@ def forward(skip):
         os.rename(STATE, STATE + '.old')
     os.rename(tmp, STATE)
     shutil.rmtree(STATE + '.old', ignore_errors=True)
-
-
-def fresh_id(fm):
-    return fmget(fm, 'id') or str(uuid.uuid4())
 
 
 def reverse():
@@ -170,7 +165,22 @@ def reverse():
     names = {os.path.basename(v[0])[:-3].lower(): k for k, v in seen.items()}
     for i, d in base.items():
         names.setdefault(d.name.lower(), i)
-    writes, deletes, skip = {}, [], set()
+    writes, deletes, gone, skip = {}, [], [], set()
+    org_changed = {i for i in base.keys() | current.keys()
+                   if i not in base or i not in current or read(current[i]) != '\n'.join(base[i].lines)}
+    md_changed = set(new) | {i for i, d in base.items() if i not in seen or os.path.basename(seen[i][0])[:-3] != d.name
+                             or seen[i][2] != split(base_md[i])[1]}
+    label = lambda i: os.path.basename(seen[i][0])[:-3] if i in seen else base[i].name if i in base else os.path.basename(current[i])
+    mine, other = (org_changed, md_changed) if MODE == 'org2md' else (md_changed, org_changed)
+    for i in sorted(mine, key=label):
+        say('convert:', label(i), '(changed on both sides)' if i in other else '')
+    for i in sorted(other - mine, key=label):
+        say('skip:   ', label(i), '- changed only on the other side, run', 'md2org' if MODE == 'org2md' else 'org2md')
+    if not mine:
+        say('nothing to convert')
+    if DRY or not mine:
+        return None
+    skip |= other - mine
 
     def check(label, md, org, fn):
         """Refuse a translation that loses text."""
@@ -191,6 +201,8 @@ def reverse():
         return not lost
 
     for i, (p, fm, b) in seen.items():
+        if i in skip:
+            continue
         name = os.path.basename(p)[:-3]
         if i in new:
             now = datetime.datetime.fromtimestamp(os.path.getmtime(p))
@@ -201,7 +213,7 @@ def reverse():
             org = head + M.convert(M.Ctx(d, names, image), b) + ['']
             if check(name, b, org, fn):
                 writes[os.path.join(ORG, fn)] = '\n'.join(org)
-                say('new note from vault:', name)
+                pass
             else:
                 skip.add(i)
             if fmget(fm, 'id') != i:     # so the regenerated file replaces this one
@@ -229,60 +241,50 @@ def reverse():
             with tempfile.TemporaryDirectory() as t:
                 for f, s in (('cur', cur), ('base', '\n'.join(d.lines)), ('vault', text)):
                     open(f'{t}/{f}', 'w', encoding='utf-8').write(s)
-                r = subprocess.run(['git', 'merge-file', '-p', f'{t}/cur', f'{t}/base', f'{t}/vault'], capture_output=True, text=True, env=ENV)
+                r = subprocess.run(['git', 'merge-file', '-p', *([] if not FORCE else ['--ours' if MODE == 'org2md' else '--theirs']), f'{t}/cur', f'{t}/base', f'{t}/vault'], capture_output=True, text=True)
             if r.returncode:
-                problems.append(f'CONFLICT {name}: same lines changed in org and vault. Both kept as they are; make them agree on one side, then sync again')
+                newer = 'org' if os.path.getmtime(current[i]) > os.path.getmtime(p) else 'md'
+                problems.append(f'CONFLICT {name}: same lines changed in org and md ({newer} saved last). Left alone; edit one side to match, or rerun with --force to let {"org" if MODE == "org2md" else "md"} win')
                 skip.add(i); continue
             text = r.stdout
         writes[current[i]] = text
-        say('org updated from vault:', name)
     for i, d in base.items():
+        if i in skip:
+            continue
         if i in seen:
-            if i not in current and i not in skip:
-                os.remove(seen[i][0]); say('removed from vault:', d.name)
+            if i not in current:
+                gone.append(seen[i][0])
             continue
         if i in current:
             if read(current[i]) == '\n'.join(d.lines):
                 deletes.append(current[i])
             else:
                 problems.append(f'{d.name}: deleted in vault but edited in org; org kept, note restored')
-    if len(deletes) > MAX_DELETE:
-        raise SystemExit(f'orgsync: vault is missing {len(deletes)} notes; refusing to delete that many from org. Nothing changed.')
-    return writes, deletes, skip
+    if len(deletes) + len(gone) > MAX_DELETE and not FORCE:
+        raise SystemExit(f'{len(deletes) + len(gone)} notes would be deleted. Nothing changed; use --force if that is right.')
+    return writes, deletes + gone, skip
 
 
-def vault_commit(msg):
-    git(VAULT, 'add', '-A')
-    if git(VAULT, 'diff', '--cached', '--quiet', ok=True).returncode:
-        git(VAULT, 'commit', '-qm', msg)
-
-
-def main():
-    if os.environ.get('ORGSYNC_RUNNING'):
-        return
+def main(mode):
+    global MODE, FORCE, DRY
+    ap = argparse.ArgumentParser(prog=mode, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('-n', '--dry-run', action='store_true', help='only list what would be converted')
+    ap.add_argument('--force', action='store_true', help='on conflicts, let the side being converted win')
+    ap.add_argument('--init', action='store_true', help='rewrite all Markdown from org and start afresh')
+    a = ap.parse_args()
+    MODE, FORCE, DRY = mode, a.force, a.dry_run
     lock = open(ORG + '/.git/orgsync.lock', 'w')
     fcntl.flock(lock, fcntl.LOCK_EX)
-    if '--init' in sys.argv:
-        forward(set()); say('initialised'); return
+    if a.init:
+        forward(set()); return
     if not os.path.isdir(STATE):
-        raise SystemExit('orgsync: run with --init first')
-    for x in ('rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'):
-        if os.path.exists(f'{ORG}/.git/{x}'):
-            say('git operation in progress; skipped'); return
-    if git(ORG, 'status', '--porcelain', '--', '*.org', 'imgs').stdout.strip():
-        say('uncommitted org changes; will sync after you commit them'); return
-    if any(os.path.islink(p) for p in glob.glob(ORG + '/.#*.org')):
-        say('unsaved org buffer in Emacs; skipped'); return
-    remote = git(VAULT, 'remote').stdout.strip()
-    vault_commit('vault: local edits')
-    online = True
-    if remote:
-        if git(VAULT, 'fetch', '-q', ok=True).returncode:
-            online = False; say('vault remote unreachable; syncing locally only')
-        elif git(VAULT, 'rev-parse', '-q', '--verify', '@{u}', ok=True).returncode == 0 and git(VAULT, 'rebase', '-q', '@{u}', ok=True).returncode:
-            git(VAULT, 'rebase', '--abort', ok=True)
-            raise SystemExit(f'orgsync: vault edits here and on the remote conflict; resolve with: git -C {VAULT} pull --rebase')
-    writes, deletes, skip = reverse()
+        raise SystemExit('no saved state; run org2md --init first (it overwrites the vault notes)')
+    if not DRY and any(os.path.islink(p) for p in glob.glob(ORG + '/.#*.org')):
+        raise SystemExit('unsaved org buffer in Emacs; save it first')
+    plan = reverse()
+    if plan is None:
+        return
+    writes, deletes, skip = plan
     for rel, src in pending_images.items():
         dst = os.path.join(ORG, rel)
         if not os.path.exists(dst):
@@ -290,22 +292,9 @@ def main():
     for p, s in writes.items():
         write(p, s)
     for p in deletes:
-        os.remove(p); say('deleted from org (still in git history):', os.path.basename(p))
-    if writes or deletes:
-        git(ORG, 'add', '-A', '--', *writes, *deletes, *[r for r in pending_images])
-        if git(ORG, 'diff', '--cached', '--quiet', ok=True).returncode:
-            git(ORG, 'commit', '-qm', 'sync: edits from obsidian vault')
+        trash(p); say('deleted:', p, f'(copy in {TRASH})')
     forward(skip)
-    vault_commit('sync: from org')
-    if remote and online:
-        r = git(VAULT, 'push', '-q', '-u', remote.split()[0], 'HEAD', ok=True)
-        if r.returncode:
-            say('vault push failed; retried on next sync:', r.stderr.strip())
     for x in problems:
         say('!!', x)
     if problems:
         sys.exit(1)
-
-
-if __name__ == '__main__':
-    main()
