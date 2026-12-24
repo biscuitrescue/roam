@@ -1,0 +1,8 @@
+#!/bin/sh
+# Installed in the vault as post-merge and post-rewrite: after a pull, convert changed Markdown to org.
+[ "$(basename "$0")" = post-rewrite ] && [ "$1" != rebase ] && exit 0
+unset $(git rev-parse --local-env-vars)
+root=$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")
+"$root/tools/md2org" </dev/null >&2 || echo "roam: some notes were not converted, see above" >&2
+[ -z "$(git -C "$root" status --porcelain -- '*.org' imgs)" ] || echo "roam: org has uncommitted changes. Review, commit and push $root" >&2
+exit 0
